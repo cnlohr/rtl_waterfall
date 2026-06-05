@@ -13,14 +13,6 @@
  *
  */
 
-#ifdef __APPLE__
-#include <GLUT/glut.h>
-#include <GLUT/glut.h>
-#else
-#include <GL/glut.h>
-#include <GL/glut.h>
-#endif
-
 #include <errno.h>
 #include <string.h>
 #include <stdio.h>
@@ -28,13 +20,17 @@
 #include <unistd.h>
 #include <math.h>
 
+#define CNFG_IMPLEMENTATION
+#define CNFGOGL
+#include "rawdraw_sf.h"
+
 #include <fftw3.h>
 
 #include "rtl-sdr.h"
 
-#define GLUT_BUFSIZE 512
+#define BUFSIZE 512
 
-float texture[GLUT_BUFSIZE][GLUT_BUFSIZE][3];
+float texture[BUFSIZE][BUFSIZE][3];
 float offset;
 #define FBUF_LEN 8 // room for {'1', '7', '6', '6', '.', '0', '\0'}
 char strFreq[FBUF_LEN];
@@ -45,6 +41,9 @@ uint8_t *buffer;
 fftw_complex *fftw_in;
 fftw_complex *fftw_out;
 fftw_plan fftw_p;
+
+short last_w;
+short last_h;
 
 #define DEFAULT_SAMPLE_RATE	2e6
 #define DEFAULT_BUF_LENGTH			(8 * 16384)		// 2^17, [min,max]=[512,(256 * 16384)], update freq = (DEFAULT_SAMPLE_RATE / DEFAULT_BUF_LENGTH) Hz
@@ -67,31 +66,14 @@ int gain_manual_increase();
 int gain_manual_decrease();
 
 void displayTicks();
-void glut_renderScene()
+
+void HandleKey( int keycode, int bDown )
 {
-	glEnable (GL_TEXTURE_2D);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+	if( !bDown ) return;
 
-	glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, GLUT_BUFSIZE, GLUT_BUFSIZE, GL_RGB, GL_FLOAT, &texture[0][0][0]);
-
-	glBegin(GL_QUADS);
-		glTexCoord2f(0.0f+offset, 0.0f); glVertex2f(-1.0, -1.0);
-		glTexCoord2f(0.5f+offset, 0.0f); glVertex2f(-1.0,  1.0);
-		glTexCoord2f(0.5f+offset, 1.0f); glVertex2f( 1.0,  1.0);
-		glTexCoord2f(0.0f+offset, 1.0f); glVertex2f( 1.0, -1.0);
-	glEnd();
-
-	displayTicks();
-
-	glFlush();
-	glutSwapBuffers();
-}
-
-void glut_keyboard( unsigned char key, int x, int y )
-{
 	uint32_t new_freq;
 	int r;
- 	switch(key)
+ 	switch(keycode)
  	{
 	case 'Q':
 		new_freq = frequency - samp_rate/4;
@@ -165,184 +147,39 @@ void glut_keyboard( unsigned char key, int x, int y )
 	}
 }
 
+void DrawTextAt( float x, float y, const char * str )
+{
+	CNFGPenX = (int) ((x/2.0+0.5) * last_w + 0.5);
+	CNFGPenY = (int) ((y/2.0+0.5) * last_h + 0.5);
+	CNFGDrawText( str, 2 );
+}
+
+void HandleButton( int x, int y, int button, int bDown ) { }
+void HandleMotion( int x, int y, int mask ) { }
+int HandleDestroy() { return 0; }
+
 void displayTicks()
 {
-	char tbuf[FBUF_LEN];
-	snprintf(tbuf, FBUF_LEN, "%0.2f", samp_rate/4e6);
-	glDisable(GL_TEXTURE_2D);
-		glRasterPos2f(.95,-.98);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, '|');
+	DrawTextAt(.95,-.98,  "|" );
+	DrawTextAt(.712,-1, "|");
 
-		glRasterPos2f(.712,-1);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, '|');
+	char sttmp[FBUF_LEN+8];
+	snprintf(sttmp, sizeof(sttmp), "| +%0.2f MHz", samp_rate/4e6);
+	DrawTextAt(.475,-.98, sttmp);
 
-		glRasterPos2f(.475,-.98);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_12, '|');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, ' ');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, '+');
-		for (int i = 0; i < strlen(tbuf); i++)
-			glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, tbuf[i]);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'M');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'H');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'z');
+	DrawTextAt(.237,-1, "|" );
 
-		glRasterPos2f(.237,-1);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, '|');
+	snprintf(sttmp, sizeof(sttmp), "| %s MHz", strFreq);
+	DrawTextAt(-.005,-.98, sttmp );
 
-		glRasterPos2f(-.005,-.98);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, '|');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, ' ');
-		for (int i = 0; i < strlen(strFreq); i++)
-			glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, strFreq[i]);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, ' ');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'M');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'H');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'z');
+	DrawTextAt(-.245,-1, "|");
 
-		glRasterPos2f(-.245,-1);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, '|');
+	snprintf(sttmp, sizeof(sttmp), "| -%0.2f MHz", samp_rate/4e6);
+	DrawTextAt(-.482,-.98, sttmp);
 
-		glRasterPos2f(-.482,-.98);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_12, '|');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, ' ');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, '-');
-		for (int i = 0; i < strlen(tbuf); i++)
-			glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, tbuf[i]);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'M');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'H');
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, 'z');
+	DrawTextAt(-.72,-1, "|");
 
-		glRasterPos2f(-.72,-1);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_10, '|');
-
-		glRasterPos2f(-.962,-.98);
-		glutBitmapCharacter(GLUT_BITMAP_HELVETICA_18, '|');
-	glEnable(GL_TEXTURE_2D);
-}
-
-int glut_init(int *argc,char **argv)
-{
-	glutInitWindowPosition(100, 100);
-	glutInitWindowSize(GLUT_BUFSIZE, GLUT_BUFSIZE/2);
-	glutInit(argc, argv);
-	glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB);
-
-	glutCreateWindow("Waterfall");
-
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, GLUT_BUFSIZE, GLUT_BUFSIZE, 0, GL_RGB, GL_FLOAT, &texture[0][0][0]);
-	
-	glutDisplayFunc(glut_renderScene);
-
-	// add key press check
-	// http://stackoverflow.com/questions/10250510/glutmainloop-in-mac-osx-lion-freezes-application
-	glutKeyboardFunc(glut_keyboard);
-}
-
-void readData(int line_idx)
-{	
-	// this also works without the /2, the fft only needs to be drawn in the texture once then
-	// I'm not sure if this is supposed to work like that, maybe ask some GL expert?
-	// use /2 for now, maybe test later for performance
-	if(line_idx == GLUT_BUFSIZE/2)
-	{
-		offset = 0.0f;
-		line_idx = 0;
-	}
-	else
-		offset = -(float)(line_idx+1)/(float)GLUT_BUFSIZE;
-
-	// scale colors every full round of the buffer
-/*	if(line_idx==100)
-	{
-		pwr_diff = pwr_max;
-		fprintf(stderr, "pwr_diff reset to %.2f\n", pwr_diff);
-		pwr_max = 0.0f;
-	}
-*/	
-	uint32_t out_block_size = DEFAULT_BUF_LENGTH;
-	int n_read;
-	int r = rtlsdr_read_sync(dev, buffer, out_block_size, &n_read);
-	if (r < 0)
-	{
-		fprintf(stderr, "WARNING: sync read failed.\n");
-		return;
-	}
-	
-	if ((uint32_t)n_read < out_block_size)
-	{
-		fprintf(stderr, "Short read, samples lost, exiting!\n");
-		return;
-	}
-	
-	// calculate fft of buffer
-	uint32_t N = out_block_size/2;
-	int i;
-	for(i = 0 ; i < N ; i++)
-	{
-		fftw_in[i][0] = (buffer[i*2] -127) * 0.008;		// adc is 8 bits, map (0,255) to (-1,1)
-		fftw_in[i][1] = (buffer[i*2 +1] -127) * 0.008;
-	}
-	fftw_execute(fftw_p);
-	//fprintf(stderr, "%d\n", n_read);
-	//fprintf(stderr, "%3d: %d %d %d %d %d %d %d %d %d %d\n", line_idx, buffer[0], buffer[1], buffer[2], buffer[3], buffer[4], buffer[5], buffer[6], buffer[7], buffer[8], buffer[9] );
-	//fprintf(stderr, "%3d: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", line_idx, fftw_in[0][0], fftw_in[0][1], fftw_in[1][0], fftw_in[1][1], fftw_in[2][0], fftw_in[2][1], fftw_in[3][0], fftw_in[3][1], fftw_in[4][0], fftw_in[4][1] );
-	//fprintf(stderr, "%3d: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", line_idx, fftw_out[0][0], fftw_out[0][1], fftw_out[1][0], fftw_out[1][1], fftw_out[2][0], fftw_out[2][1], fftw_out[3][0], fftw_out[3][1], fftw_out[4][0], fftw_out[4][1] );
-
-		
-	// put fft on screen
-	// x = index of pixel on screen, n_avg is number of fft bins that have to be averaged in one pixel
-	int n_avg = N / GLUT_BUFSIZE;
-	float pwr, color_idx, color_blue, color_green, color_red;
-	int x, p;
-	for(x = 0 ; x < GLUT_BUFSIZE ; x++)
-	{
-		pwr = 0.0f;
-		for(p = 0 ; p < n_avg ; p++)
-			pwr += (fftw_out[(x*n_avg) +p][0] * fftw_out[(x*n_avg) +p][0]) + (fftw_out[(x*n_avg) +p][1] * fftw_out[(x*n_avg) +p][1]);
-		pwr /= (n_avg * (N/2));
-		
-		// scale colors to power in spectrum
-		if(pwr > pwr_max)
-			pwr_max = pwr;
-		color_idx = pwr/pwr_diff;
-		
-		//color_idx = (float)x/(float)GLUT_BUFSIZE;
-		if(color_idx < 1)
-		{
-			//color_blue = (sin((color_idx * 3.1415f) + 1.5708) +1)/2;
-			//color_green = sin(color_idx * 3.1415f);
-			//color_red = (sin((color_idx * 3.1415f) - 1.5708) +1)/2;
-			color_blue = exp( -((color_idx - 0.1) / .3) * ((color_idx - 0.1) / .3) );
-			color_green = exp( -((color_idx - 0.35) / .5) * ((color_idx - 0.35) / .5) );
-			color_red = exp( -((color_idx - .95) / .3) * ((color_idx - .95) / .3) );
-		}
-		else
-		{
-			color_blue = 0.0f;
-			color_green = 0.0f;
-			color_red = 1.0f;
-		}
-		
-		// negative frequencies are in [N/2,N] and positive in [0,N/2]
-		int xN;
-		if(x < (GLUT_BUFSIZE/2))
-			xN = x + GLUT_BUFSIZE/2;
-		else
-			xN = x - GLUT_BUFSIZE/2;
-
-		texture[xN][GLUT_BUFSIZE-line_idx-1][0] = color_red;
-		texture[xN][GLUT_BUFSIZE-line_idx-1][1] = color_green;
-		texture[xN][GLUT_BUFSIZE-line_idx-1][2] = color_blue;
-		
-		// when using line_idx == GLUT_BUFSIZE/2 in the first if statement the fft should be drawn twice
-		texture[xN][(GLUT_BUFSIZE/2)-line_idx-1][0] = color_red;
-		texture[xN][(GLUT_BUFSIZE/2)-line_idx-1][1] = color_green;
-		texture[xN][(GLUT_BUFSIZE/2)-line_idx-1][2] = color_blue;
-	}
-	//fprintf(stderr, "%.2f\n", pwr_max);
-
-	glutPostRedisplay();
-	glutTimerFunc(0,readData,++line_idx);
+	DrawTextAt( -.962,-.98, "|");
 }
 
 int gain_get_levels() {
@@ -407,8 +244,12 @@ int main(int argc, char **argv)
 	int gain = 0, ppm = 0;
 	frequency = 100e6; /* global */
 
-	// setup window
-	glut_init(&argc, argv);
+	CNFGSetup("Waterfall", BUFSIZE, BUFSIZE/2);
+
+	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, BUFSIZE, BUFSIZE, 0, GL_RGB, GL_FLOAT, &texture[0][0][0]);
+
+	// add key press check
+	// http://stackoverflow.com/questions/10250510/glutmainloop-in-mac-osx-lion-freezes-application
 
 	while ((c = getopt(argc, argv, "d:f:g:p:r:")) != -1) {
 		switch (c) {
@@ -521,8 +362,132 @@ int main(int argc, char **argv)
 	fprintf(stderr, "Press [Q,q,w,W] to change frequency, [a,z] to adjust color sensitivity, [f,g,h] to adjust gain, ESC to quit.\n");
 	pwr_max = 0.0f;
 	pwr_diff = 1.0f;
-	glutTimerFunc(0,readData,0);
-	glutMainLoop();
+
+
+	int line_idx = 0;
+	while(CNFGHandleInput())
+	{
+		CNFGClearFrame();
+		CNFGGetDimensions(&last_w, &last_h);
+		// this also works without the /2, the fft only needs to be drawn in the texture once then
+		// I'm not sure if this is supposed to work like that, maybe ask some GL expert?
+		// use /2 for now, maybe test later for performance
+		if(line_idx == BUFSIZE/2)
+		{
+			offset = 0.0f;
+			line_idx = 0;
+		}
+		else
+			offset = -(float)(line_idx+1)/(float)BUFSIZE;
+
+		// scale colors every full round of the buffer
+	/*	if(line_idx==100)
+		{
+			pwr_diff = pwr_max;
+			fprintf(stderr, "pwr_diff reset to %.2f\n", pwr_diff);
+			pwr_max = 0.0f;
+		}
+	*/	
+		uint32_t out_block_size = DEFAULT_BUF_LENGTH;
+		int n_read;
+		int r = rtlsdr_read_sync(dev, buffer, out_block_size, &n_read);
+		if (r < 0)
+		{
+			fprintf(stderr, "WARNING: sync read failed.\n");
+			return -4;
+		}
+		
+		if ((uint32_t)n_read < out_block_size)
+		{
+			fprintf(stderr, "Short read, samples lost, exiting!\n");
+			return -4;
+		}
+		
+		// calculate fft of buffer
+		uint32_t N = out_block_size/2;
+		int i;
+		for(i = 0 ; i < N ; i++)
+		{
+			fftw_in[i][0] = (buffer[i*2] -127) * 0.008;		// adc is 8 bits, map (0,255) to (-1,1)
+			fftw_in[i][1] = (buffer[i*2 +1] -127) * 0.008;
+		}
+		fftw_execute(fftw_p);
+		//fprintf(stderr, "%d\n", n_read);
+		//fprintf(stderr, "%3d: %d %d %d %d %d %d %d %d %d %d\n", line_idx, buffer[0], buffer[1], buffer[2], buffer[3], buffer[4], buffer[5], buffer[6], buffer[7], buffer[8], buffer[9] );
+		//fprintf(stderr, "%3d: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", line_idx, fftw_in[0][0], fftw_in[0][1], fftw_in[1][0], fftw_in[1][1], fftw_in[2][0], fftw_in[2][1], fftw_in[3][0], fftw_in[3][1], fftw_in[4][0], fftw_in[4][1] );
+		//fprintf(stderr, "%3d: %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f %.2f\n", line_idx, fftw_out[0][0], fftw_out[0][1], fftw_out[1][0], fftw_out[1][1], fftw_out[2][0], fftw_out[2][1], fftw_out[3][0], fftw_out[3][1], fftw_out[4][0], fftw_out[4][1] );
+
+			
+		// put fft on screen
+		// x = index of pixel on screen, n_avg is number of fft bins that have to be averaged in one pixel
+		int n_avg = N / BUFSIZE;
+		float pwr, color_idx, color_blue, color_green, color_red;
+		int x, p;
+		for(x = 0 ; x < BUFSIZE ; x++)
+		{
+			pwr = 0.0f;
+			for(p = 0 ; p < n_avg ; p++)
+				pwr += (fftw_out[(x*n_avg) +p][0] * fftw_out[(x*n_avg) +p][0]) + (fftw_out[(x*n_avg) +p][1] * fftw_out[(x*n_avg) +p][1]);
+			pwr /= (n_avg * (N/2));
+			
+			// scale colors to power in spectrum
+			if(pwr > pwr_max)
+				pwr_max = pwr;
+			color_idx = pwr/pwr_diff;
+			
+			//color_idx = (float)x/(float)BUFSIZE;
+			if(color_idx < 1)
+			{
+				//color_blue = (sin((color_idx * 3.1415f) + 1.5708) +1)/2;
+				//color_green = sin(color_idx * 3.1415f);
+				//color_red = (sin((color_idx * 3.1415f) - 1.5708) +1)/2;
+				color_blue = exp( -((color_idx - 0.1) / .3) * ((color_idx - 0.1) / .3) );
+				color_green = exp( -((color_idx - 0.35) / .5) * ((color_idx - 0.35) / .5) );
+				color_red = exp( -((color_idx - .95) / .3) * ((color_idx - .95) / .3) );
+			}
+			else
+			{
+				color_blue = 0.0f;
+				color_green = 0.0f;
+				color_red = 1.0f;
+			}
+			
+			// negative frequencies are in [N/2,N] and positive in [0,N/2]
+			int xN;
+			if(x < (BUFSIZE/2))
+				xN = x + BUFSIZE/2;
+			else
+				xN = x - BUFSIZE/2;
+
+			texture[xN][BUFSIZE-line_idx-1][0] = color_red;
+			texture[xN][BUFSIZE-line_idx-1][1] = color_green;
+			texture[xN][BUFSIZE-line_idx-1][2] = color_blue;
+			
+			// when using line_idx == BUFSIZE/2 in the first if statement the fft should be drawn twice
+			texture[xN][(BUFSIZE/2)-line_idx-1][0] = color_red;
+			texture[xN][(BUFSIZE/2)-line_idx-1][1] = color_green;
+			texture[xN][(BUFSIZE/2)-line_idx-1][2] = color_blue;
+		}
+		//fprintf(stderr, "%.2f\n", pwr_max);
+
+		// Make sure no pending CNFG functions between OpenGL calls.
+		CNFGFlushRender();
+
+		glEnable (GL_TEXTURE_2D);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+
+		glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, BUFSIZE, BUFSIZE, GL_RGB, GL_FLOAT, &texture[0][0][0]);
+
+		glBegin(GL_QUADS);
+			glTexCoord2f(0.0f+offset, 0.0f); glVertex2f(-1.0, -1.0);
+			glTexCoord2f(0.5f+offset, 0.0f); glVertex2f(-1.0,  1.0);
+			glTexCoord2f(0.5f+offset, 1.0f); glVertex2f( 1.0,  1.0);
+			glTexCoord2f(0.0f+offset, 1.0f); glVertex2f( 1.0, -1.0);
+		glEnd();
+
+		displayTicks();
+		CNFGSwapBuffers();		
+	}
 	
 	return 0;
 }

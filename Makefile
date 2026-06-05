@@ -3,7 +3,7 @@
 
 CC?=gcc
 CFLAGS?=-O2 `pkg-config --cflags librtlsdr` -g
-LDFLAGS?=-lglut -lGL -lrtlsdr -lfftw3 -lm `pkg-config --libs librtlsdr`
+LDFLAGS?=-lX11 -lGL -lrtlsdr -lfftw3 -lm `pkg-config --libs librtlsdr`
 
 all: 
 	$(CC) $(CFLAGS) -o rtl_waterfall rtl_waterfall.c $(LDFLAGS)
